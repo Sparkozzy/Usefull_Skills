@@ -82,6 +82,35 @@ Para garantir compliance operacional e evitar alterações fantasmas em prompts 
 | :--- | :--- | :--- | :--- |
 | **Schedule Service** | `https://schedule-service-github.bkpxmb.easypanel.host/sse` | `check_availability`, `schedule_appointment`, `make_phone_call`, `send_whatsapp_message` | Mindflow, ATS, Kravi Comercial, My Gain |
 | **Kravi MCP (n8n)** | `https://n8n-mcp.mindflow-ia.com/mcp/mcp-kravi-iatize` | `getUserByPhone`, `getUserByCPF`, `getUserByEmail`, `loadSituatorAccounts` | Kravi SAC, Kravi Gestores de Contratos |
+| **PromptOps Context MCP** | `https://prompt-ops-prompt-ops-api.bkpxmb.easypanel.host/mcp/sse` | `search_rag_prompt_blocks`, `inspect_client_supabase_attendance`, `get_arena_and_evals_context`, `inspect_client_mcp_schemas`, `read_mindflow_engineering_docs` | Agente Gerador PromptOps & Antigravity |
 
 - **Header de Autenticação:** `Authorization: Bearer mf_sk_2026_pre_call_xK9v3Qm7bR4wT1nZ`.
 - **Regra de Transporte:** Os servidores rejeitam chamadas HTTP POST diretas sem handshake SSE (HTTP 406). O consumo deve sempre utilizar o protocolo oficial SSE com stream bidirecional.
+
+---
+
+## 🧠 RAG Parent-Child & Exclusão Automática (`ON DELETE CASCADE`)
+
+1. **Escopo Estrito de Indexação:** Apenas prompts de **clientes ativos** (`client_configurations`) e de **Treinamento de SDR** (`32` e `67`) são indexados em `rag_parent_prompts` e `rag_child_chunks` no PostgreSQL dedicado do PromptOps.
+2. **Zero Polling no Supabase:** A atualização ocorre de forma **100% Event-Driven** durante o deploy em `POST /api/v1/prompts/publish`.
+3. **Substituição Atômica sem Obsoletos:** Quando um prompt `(prompt_id, channel)` é publicado, o registro anterior em `rag_parent_prompts` é removido e o `ON DELETE CASCADE` expurga instantaneamente todos os seus *child chunks* antigos antes de inserir os novos blocos e embeddings (`text-embedding-3-small`).
+
+---
+
+## ⏱️ Injeção Dinâmica de Variáveis de Data e Horário Atual em Todas as Execuções
+
+Em todas as execuções de todos os agentes (Arena A/B, Evals em lote e inferência de turnos), o PromptOps injeta automaticamente variáveis canônicas de data e horário atual no fuso horário de Brasília (UTC-3):
+- **Chaves Suportadas:** `{data_atual}`, `{hora_atual}`, `{horario_atual}`, `{data_hora_atual}`, `{data_atual_iso}`, `{dia_da_semana}`, `{now}`, `{{$now}}`, `{current_date}`, `{current_time}`, `{data}`, `{hora}`.
+- **Injeção de Bloco Temporal:** Se o prompt não possuir placeholders explícitos ou declaração de `<date_context>` / `<informações_mutáveis>`, o motor renderizador injeta o bloco canônico `<contexto_temporal>` garantindo consciência temporal ao agente.
+- **Precedência de Testes:** Casos de teste que especificam variáveis explicitamente (ex: em `EvalDataset.input_data.variables`) mantêm precedência total, preservando a reprodutibilidade científica dos evals.
+
+---
+
+## 🎨 Editor com Destaque de Sintaxe XML (Tema IDE Dark)
+
+O campo de prompt no PromptOps conta com realce de sintaxe nativo sincronizado pixel a pixel com a digitação do usuário e as alterações em tempo real do Copilot:
+- **Tags XML (`<tag>` e `</tag>`):** Azul vibrante (`#38BDF8`) com pontuações em cinza ardósia (`#64748B`).
+- **Atributos (`id=`, `tipo=`):** Dourado / âmbar (`#FBBF24`).
+- **Valores de Atributos (`"1.0"`, `'ativo'`):** Verde esmeralda (`#4ADE80`).
+- **Comentários (`<!-- ... -->`):** Cinza ardósia itálico (`#64748B`).
+- **Variáveis de Prompt (`{data_atual_iso}`, `{{now}}`):** Destaque em fuchsia / rose (`#FB7185`).

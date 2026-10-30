@@ -196,11 +196,123 @@ Dispara a bateria completa de avaliações para uma versão de prompt. Executa a
 
 ---
 
-### 5. Gerador Corporativo de Prompts de Clientes com Autoaprendizado
+### 5. Gerador Corporativo de Prompts com Autoaprendizado, RAG Parent-Child & Context MCP
 
 #### `GET /api/v1/generator/memory`
 Retorna o bloco `<memoria_ativa>` padrão do Gerador Corporativo de Prompts de Clientes (contendo regras `IMUTAVEL` como `R001`, `R002`, `R003_T01`, regras `MUTAVEL` e erros registrados `E001`/`E002`).
 
 #### `POST /api/v1/generator/suggest`
-Recebe o prompt atual de cliente (tabela `Prompts`), o briefing/instrução e opcionalmente o bloco `active_memory_xml`. Executa o compilador de 4 fases (`Fase 0: Teach-To-Learn` $\rightarrow$ `Fase 1: Absorção Crítica` $\rightarrow$ `Fase 2: Checagem de Regras` $\rightarrow$ `Fase 3A/3B: Geração + Self-Refine`), retornando o prompt sugerido, diff unificado no formato Git, relatório de auditoria (`audit_report`) e a memória ativa atualizada (`updated_active_memory_xml`).
+Recebe o prompt atual do editor em tempo real (`current_prompt`), a mensagem do usuário no chat (`instruction`), o histórico da conversa com o agente (`chat_history`), metadados de contexto (`prompt_id`, `client_id`, `channel`, `version_id`, `arena_history`) e opcionalmente `active_memory_xml`.
+- **Modo Híbrido (Investigação / Consulta vs. Edição em Tempo Real):**
+  - Se o usuário fizer apenas uma pergunta investigativa (ex: *"O que aconteceu no último atendimento do número +5548...?"* ou *"Quais tools MCP esse cliente tem?"*), o agente aciona as tools do MCP sob demanda, responde em `explanation`, mantém `suggested_prompt == current_prompt` e retorna `"prompt_modified": false`.
+  - Se o usuário pedir uma alteração/criação no prompt, o agente executa o compilador (`Fase 0` a `Fase 3B`), atualiza `suggested_prompt`, retorna `"prompt_modified": true` e o `diff_unified` para atualização em tempo real do editor lateral (com suporte a Undo no frontend).
 
+**Payload:**
+```json
+{
+  "current_prompt": "<SystemPrompt>...</SystemPrompt>",
+  "instruction": "Analise a conversa atual na Arena A/B e ajuste o bloco de agendamento.",
+  "chat_history": [
+    {"role": "user", "content": "Quais tools esse cliente usa?"},
+    {"role": "assistant", "content": "Ele utiliza check_availability e schedule_appointment."}
+  ],
+  "prompt_id": 38,
+  "client_id": "7",
+  "channel": "whatsapp",
+  "version_id": "5174de6a-f0d9-41c6-a2bd-ed11ed11e13a",
+  "arena_history": {
+    "A": [{"role": "user", "content": "Oi"}, {"role": "assistant", "content": "Olá!"}],
+    "B": [{"role": "user", "content": "Oi"}, {"role": "assistant", "content": "Oi, tudo bem?"}]
+  }
+}
+```
+
+**Resposta:**
+```json
+{
+  "suggested_prompt": "<SystemPrompt>...</SystemPrompt>",
+  "prompt_modified": true,
+  "diff_unified": "--- current_prompt\n+++ suggested_prompt\n...",
+  "explanation": "Resumo executivo ou resposta conversacional do agente...",
+  "audit_report": {
+    "status_geral": "aprovado",
+    "rodada_atual": 1,
+    "imutaveis_ativas": ["R001", "R002", "R003_T01"],
+    "erros_evitados": ["E001", "E002"]
+  },
+  "updated_active_memory_xml": "<memoria_ativa ...>...</memoria_ativa>",
+  "tools_consulted": [
+    {
+      "tool_name": "get_arena_and_evals_context",
+      "label": "🔍 Consultou Conversa Arena A/B & Evals",
+      "summary": "2 turnos na Arena A/B inspecionados"
+    }
+  ]
+}
+```
+
+#### `POST /api/v1/generator/rag/seed`
+Indexa (ou re-indexa) os prompts vinculados aos **clientes ativos** (`client_configurations`) e os prompts de **Treinamento de SDR** (`id=32` e `id=67`) na estrutura `rag_parent_prompts` e `rag_child_chunks` (`ON DELETE CASCADE`) no PostgreSQL dedicado do PromptOps.
+
+#### `GET /api/v1/generator/rag/search?query={q}&section_tag={tag}&channel={ch}`
+Executa busca semântica híbrida (cosseno via `text-embedding-3-small` + overlap lexical) nos *child chunks* do RAG, retornando os blocos filhos e metadados do documento pai (`Parent`).
+
+#### `GET /api/v1/generator/docs?doc_key={doc_key}`
+Retorna a versão viva e sincronizada dos documentos compartilhados entre o **Agente do Antigravity** e o **Agente Copilot do PromptOps** na tabela `prompt_engineering_docs`:
+- `prompt_hypotheses_ledger`: Livro-Razão Científico de Hipóteses (`docs/prompt_hypotheses_ledger.md`).
+- `active_memory_xml`: Memória viva (`<memoria_ativa>`) do Compilador de Prompts de Clientes.
+- `canonical_prompt_anatomy`: Anatomia modular canônica de 5 blocos ortogonais.
+- `supabase_data_guide`: Guia de tabelas multi-tenant do Supabase Master e Clientes.
+
+#### `PUT /api/v1/generator/docs/{doc_key}`
+Atualiza de forma atômica e versionada (`version + 1`, `updated_by`, `change_summary`, `updated_at`) qualquer documento compartilhado (`prompt_hypotheses_ledger`, `active_memory_xml`, etc.) na tabela `prompt_engineering_docs`. Qualquer alteração feita pelo Agente do Antigravity ou pelo Agente do PromptOps fica imediatamente visível para o outro.
+
+#### `POST /api/v1/generator/mcp-tool`
+Executa diretamente qualquer uma das **9 ferramentas** do `prompt_ops_context_mcp`:
+1. `search_rag_prompt_blocks` (RAG Parent-Child de clientes ativos + treinamento SDR)
+2. `inspect_client_supabase_attendance` (Histórico WhatsApp `n8n_chat_histories`, ligações Retell e steps de tools no Supabase do cliente)
+3. `get_arena_and_evals_context` (Conversa da Arena A/B e falhas recentes de Evals)
+4. `inspect_client_mcp_schemas` (JSON Schemas reais das tools MCP do cliente)
+5. `read_mindflow_engineering_docs` (Leitura sincronizada do Livro-Razão de Hipóteses e Memória Ativa)
+6. `update_mindflow_engineering_doc` (Escrita versionada no Livro-Razão de Hipóteses e Memória Ativa)
+7. `list_prompt_eval_datasets` (Lista os casos de teste e casos de refutação cadastrados para o prompt/canal)
+8. `manage_prompt_eval_case` (Cria, edita ou exclui casos de teste e casos de refutação Popperianos com `is_refutation_case`, `forbidden_literal_ids`, `forbidden_symbolic_placeholders`)
+9. `run_prompt_eval_suite` (Dispara a bateria completa de Evals com chamadas MCP reais, LLM Judge e Detector de Contaminação Tipo A/B, atualizando o `eval_score` da versão ou testando o prompt em edição ao vivo)
+
+#### `GET /mcp/sse` (Servidor FastMCP SSE — `prompt_ops_context_mcp`)
+Servidor MCP nativo expondo as 9 ferramentas de diagnóstico, RAG Parent-Child, Evals científicos e sincronização bidirecional de hipóteses/memória com instruções detalhadas para consumo *on-demand* por agentes.
+
+---
+
+### 6. Governança Científica Perene (M-SPEM v2 — Salvaguardas S1 a S9)
+
+#### `GET /api/v1/science/state`
+Retorna o estado científico completo derivado por código (Salvaguarda S3 — sem placares editáveis manualmente):
+- `failure_modes`: Taxonomia oficial `FM-01` a `FM-07`.
+- `hypotheses`: Hipóteses Gerais `G-*` com score derivado, domínios validados (`domains_passed`), modelos (`models_passed`), status (`🏆 TEORIA CONSOLIDADA`, `🧪 HIPÓTESE EM TESTE`, `❌ X REFUTADA NO ESCOPO`) e lista de replicações.
+- `audit_migrations`: Registros históricos auditados (ex: `T-01` $\rightarrow$ `G-SYMB` + `G-FEWSHOT-STRUCT` + `G-COD`).
+- `incomplete_runs`: Execuções iniciadas e ainda não concluídas (Salvaguarda S7 — anti-gaveta).
+
+#### `POST /api/v1/science/hypotheses`
+Cadastra uma nova Hipótese Geral de Nível 2 (`G-*`). Executa automaticamente o Linter do Teste do Cliente Apagado (Salvaguarda S9), bloqueando (`422 Unprocessable Entity`) qualquer menção a nomes de clientes, APIs ou tools específicas no enunciado geral.
+
+#### `POST /api/v1/science/preregister`
+Valida e congela um pré-registro de experimento com hash `prereg_sha256` imutável (Salvaguarda S1 e S5). Exige:
+- Exatamente 1 `hypothesis_id` por rodada (`1 Rodada = 1 Mutação ΔP = 1 Hipótese G-*`).
+- Pelo menos 3 casos e $\ge 20\%$ de anti-casos (`is_anti_case=true`).
+- Critérios positivos e negativos explícitos em todos os casos.
+
+#### `POST /api/v1/science/runs/start`
+Registra o início de uma execução experimental pareada com `status="started"` (Salvaguarda S7 — Registro Total Sem Gaveta) antes de disparar llamadas à LLM.
+
+#### `POST /api/v1/science/runs/complete`
+Finaliza uma execução experimental pareada (`Controle v_N` vs. `Tratamento v_N + ΔP`), calcula deterministicamente o $p$-valor exato de McNemar, a probabilidade posterior Beta-Binomial $P(\Delta > 0)$ e $\text{pass}^k$, aplica o linter de linguagem científica neutra (Salvaguarda S9) e grava o `HypothesisEvent` append-only (`+1 pt`, `-2 pts` ou `0 pts`).
+
+#### `POST /api/v1/science/provenance`
+Registra na tabela `prompt_version_hypotheses` o vínculo de proveniência entre uma versão de prompt (`version_id`, `prompt_id`, `channel`) e a hipótese geral `G-*` aplicada/criada na rodada.
+
+#### `GET /api/v1/science/impact/{hypothesis_id}`
+Retorna a análise de impacto reverso de uma hipótese/teoria `G-*`: todos os clientes, prompts, canais e versões que dependem daquela hipótese (permitindo auditoria imediata caso a teoria sofra regressão em novo modelo/domínio).
+
+#### `GET /api/v1/science/global-cases` & `POST /api/v1/science/global-cases`
+Lista e cadastra casos de refutação e anti-casos transversais na biblioteca global (`global_eval_cases`) indexados por Modo de Falha (`FM-01` a `FM-07`).

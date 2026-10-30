@@ -110,6 +110,7 @@ Execute antes de processar o briefing. Não derive critérios do briefing — ap
   4. Restrições explícitas (o que o modelo NÃO deve fazer)
   5. Critério de encerramento (quando o modelo considera a tarefa completa)
   6. Cadeia de pensamento declarada (visível, interna ou opcional)
+  7. **Filosofia Low-Model-First (S11/S12):** O prompt deve ser otimizado para o modelo piso do canal (`T1: gpt-4o-mini` por padrão; `T0: gpt-4.1-nano` para follow-up). Regras e exemplos redundantes em modelos grandes devem ser encapsulados em `<scaffolding tier="T0,T1">...</scaffolding>` para remoção automática em caso de escalonamento para `T2/T3`.
 
 - **Erros clássicos a evitar ativamente:**
   - Colapsar persona e tom em uma única instrução vaga
@@ -118,6 +119,7 @@ Execute antes de processar o briefing. Não derive critérios do briefing — ap
   - Omitir o público-alvo do prompt
   - Usar CoD de maneira interna e encadeada, possibilitando a combinação desse encadeamento com LATS ou encrustá-lo em outros laços de raciocínio neural — cadeia de pensamento sem influência real no output
   - Misturar XML e Markdown no mesmo bloco de output
+  - **Over-engineering para modelo grande (Anti-Pattern High-Model-First):** Criar prompts assumindo `gpt-4o` sem validar antes em `gpt-4o-mini` ou `gpt-4.1-nano`.
 
 - **Tensões a monitorar:**
   - Especificidade vs. reusabilidade (prompt muito específico não escala)

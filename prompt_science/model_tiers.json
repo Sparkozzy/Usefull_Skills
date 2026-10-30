@@ -1,0 +1,135 @@
+{
+  "schema_version": "1.0.0",
+  "provider": "openai",
+  "description": "Catálogo canônico de modelos ativos da OpenAI organizados em Tiers de custo/capacidade para a filosofia Low-Model-First (M-SPEM v2 — Salvaguardas S11 e S12).",
+  "adaptive_beta_config": {
+    "beta_initial": 0.25,
+    "beta_min": 0.25,
+    "beta_max": 1.0,
+    "window_runs": 10,
+    "thresholds": [
+      { "max_lei": 0.10, "beta": 0.25, "regime_label": "Brando (Padrão)" },
+      { "max_lei": 0.30, "beta": 0.50, "regime_label": "Moderado (Alerta de Escalada)" },
+      { "max_lei": 0.50, "beta": 0.75, "regime_label": "Rigoroso (Contenção de Custo)" },
+      { "max_lei": 1.00, "beta": 1.00, "regime_label": "Severo Máximo (Anti-Preguiça Ativo)" }
+    ]
+  },
+  "channel_floors": {
+    "fup": { "floor_tier": "T0", "default_model": "gpt-4.1-nano" },
+    "whatsapp": { "floor_tier": "T1", "default_model": "gpt-4o-mini" },
+    "instagram": { "floor_tier": "T1", "default_model": "gpt-4o-mini" },
+    "ligacao": { "floor_tier": "T1", "default_model": "gpt-4o-mini" }
+  },
+  "tiers": {
+    "T0": {
+      "label": "Tier 0 — Nano (Ultra-Barato)",
+      "cost_ratio": 1.0,
+      "is_low_tier": true,
+      "keep_low_tier_scaffolding": true,
+      "description": "Modelos OpenAI ultra-leves para fluxos diretos, follow-up e triagem rápida."
+    },
+    "T1": {
+      "label": "Tier 1 — Mini (Padrão Low-Model-First)",
+      "cost_ratio": 4.0,
+      "is_low_tier": true,
+      "keep_low_tier_scaffolding": true,
+      "description": "Modelos OpenAI Mini de alta eficiência; ponto de partida padrão para atendimento multicanal com MCP tools."
+    },
+    "T2": {
+      "label": "Tier 2 — Standard (Alta Capacidade)",
+      "cost_ratio": 16.0,
+      "is_low_tier": false,
+      "keep_low_tier_scaffolding": false,
+      "description": "Modelos OpenAI Standard; acionados somente mediante Prova de Esgotamento de T0/T1."
+    },
+    "T3": {
+      "label": "Tier 3 — Reasoning / Frontier (Máximo Custo)",
+      "cost_ratio": 64.0,
+      "is_low_tier": false,
+      "keep_low_tier_scaffolding": false,
+      "description": "Modelos de raciocínio profundo ou frontier pesado; último recurso após esgotamento comprovado de T2."
+    }
+  },
+  "models": {
+    "gpt-4.1-nano": {
+      "tier": "T0",
+      "family": "openai-4.1",
+      "cost_ratio": 1.0,
+      "input_usd_per_1m": 0.10,
+      "output_usd_per_1m": 0.40,
+      "active": true
+    },
+    "gpt-5-nano": {
+      "tier": "T0",
+      "family": "openai-5",
+      "cost_ratio": 1.0,
+      "input_usd_per_1m": 0.10,
+      "output_usd_per_1m": 0.40,
+      "active": true
+    },
+    "gpt-4o-mini": {
+      "tier": "T1",
+      "family": "openai-4o",
+      "cost_ratio": 4.0,
+      "input_usd_per_1m": 0.15,
+      "output_usd_per_1m": 0.60,
+      "active": true
+    },
+    "gpt-4.1-mini": {
+      "tier": "T1",
+      "family": "openai-4.1",
+      "cost_ratio": 4.0,
+      "input_usd_per_1m": 0.40,
+      "output_usd_per_1m": 1.60,
+      "active": true
+    },
+    "gpt-5-mini": {
+      "tier": "T1",
+      "family": "openai-5",
+      "cost_ratio": 4.0,
+      "input_usd_per_1m": 0.30,
+      "output_usd_per_1m": 1.20,
+      "active": true
+    },
+    "gpt-4o": {
+      "tier": "T2",
+      "family": "openai-4o",
+      "cost_ratio": 16.0,
+      "input_usd_per_1m": 2.50,
+      "output_usd_per_1m": 10.00,
+      "active": true
+    },
+    "gpt-4.1": {
+      "tier": "T2",
+      "family": "openai-4.1",
+      "cost_ratio": 16.0,
+      "input_usd_per_1m": 2.00,
+      "output_usd_per_1m": 8.00,
+      "active": true
+    },
+    "o3-mini": {
+      "tier": "T3",
+      "family": "openai-o-series",
+      "cost_ratio": 32.0,
+      "input_usd_per_1m": 1.10,
+      "output_usd_per_1m": 4.40,
+      "active": true
+    },
+    "o4-mini": {
+      "tier": "T3",
+      "family": "openai-o-series",
+      "cost_ratio": 32.0,
+      "input_usd_per_1m": 1.10,
+      "output_usd_per_1m": 4.40,
+      "active": true
+    },
+    "gpt-5": {
+      "tier": "T3",
+      "family": "openai-5",
+      "cost_ratio": 64.0,
+      "input_usd_per_1m": 5.00,
+      "output_usd_per_1m": 15.00,
+      "active": true
+    }
+  }
+}
