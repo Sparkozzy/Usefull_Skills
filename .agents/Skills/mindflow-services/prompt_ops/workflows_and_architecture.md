@@ -45,7 +45,7 @@ graph TD
    - O PromptOps consulta a tabela `client_configurations` para obter os `mcp_urls` do cliente.
    - Conecta aos servidores via SSE oficial (`mcp.client.sse.sse_client` com `mcp==1.27.2`).
    - As ferramentas reais (`check_availability`, `getUserByPhone`, `make_phone_call`, etc.) são executadas e os resultados retornados são injetados no histórico para o modelo formular a resposta final.
-   - Todos os inputs, outputs e latências das tools são auditados na tabela `tool_execution_logs`.
+   - Todos os inputs, outputs e latências das tools são auditados na tabela `tool_execution_logs` e exibidos interativamente na Arena A/B com visualizador expansível de payload de entrada/saída, status e latência em tempo real.
 
 4. **Bateria de Avaliações (Evals) & Quality Gate:**
    - A versão é submetida a uma bateria de casos de teste automatizados (cenários de atendimento, objeções reais, ativação mandatória de tools e testes adversariais de refutação).
