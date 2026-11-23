@@ -89,3 +89,44 @@ Este arquivo é um **documento vivo** mantido pelo agente para aprendizado cont�
   2. Ajustado o limite de paginação nos routers (`calls.py`, `agendamentos.py`, `whatsapp.py`) para `le=10000`, e adicionado suporte retrocompatível a parâmetros camelCase (`startDate`, `endDate`).
   3. Comitado no repositório `hub_backend` e aplicado hot-patch + restart no container de produção (`hub_hub-backend`), validando retorno `200 OK` para consultas com `limit=2500` e `limit=5000`.
 - **Lição:** APIs de analytics multi-tenant devem permitir limites de paginação compatíveis com fluxos de exportação analítica (até 10.000) e todo onboarding de tenant deve validar a existência de 100% das tabelas contratuais do EDW.
+
+---
+
+### [2026-11-17] — Autenticação Multi-Tenant com Chaves Revogáveis e Resolução Automática de Agente/Prompt no `pre_call_processing`
+- **Contexto:** Habilitação de tráfego pago da ATS Tecnologia para disparar chamadas por voz via API da Mindflow, exigindo chave de API única e revogável por cliente, além de simplificar a integração para dispensar envio obrigatório de `agent_id` e `Prompt_id`.
+- **Implementação:**
+  1. **Autenticação em 3 Camadas (`verify_api_key`):**
+     - Camada 1: Chave mestre global (`WEBHOOK_API_KEY`) preservada para serviços internos.
+     - Camada 2: Cache em memória com TTL de 10 minutos (600s) para altíssima performance (< 0.1ms).
+     - Camada 3: Validação dinâmica no Supabase Master (`client_configurations.mindflow_api_token`). Revogação em tempo real ao alterar ou limpar o token no banco.
+  2. **Resolução Dinâmica Dual-Mode:**
+     - Se `agent_id` ou `Prompt_id` forem omitidos no payload, o sistema os resolve automaticamente a partir de `client_configurations` (`agent_id_ligacao_whatsapp` e `prompt_id`) com base no cliente autenticado ou no `client_id` informado. Se enviados explicitamente, os valores do payload têm precedência (override).
+  3. **Validação em Produção:**
+     - Homologado em produção no Easypanel com a chave da ATS (`c6UPm81mhr`), validando status `202 Accepted` e auto-preenchimento de `Prompt_id = 33` e `agent_id = agent_4f1dba5e5432cd193d324754bf` em `workflow_executions`. Chaves inválidas rejeitadas com `401 Unauthorized`.
+- **Lição:** Autenticação de microserviços consumidos por clientes externos deve sempre conectar à tabela mestre de tenants (`client_configurations`) com cache em memória com TTL, garantindo revogabilidade pontual sem necessidade de deploy.
+
+---
+
+### [2026-11-23] — Roteamento Dual WhatsApp (Z-API vs Helena CRM) e Gestão de Canais Meta CloudAPI
+- **Contexto:** Habilitação do envio de mensagens via API da Helena CRM (`https://api.wts.chat`) para a Kravi SAC (`client_id: 7`), mantendo clientes legados na Z-API.
+- **Implementação e Desafios:**
+  1. **Coluna Explícita `whatsapp_provider`:** Criada a coluna `whatsapp_provider` (`TEXT NOT NULL DEFAULT 'zapi'`) na tabela `client_configurations` do Supabase Master, evitando dependência implícita de tokens e permitindo chaveamento atômico (`zapi` ou `helena`).
+  2. **Regras da Meta CloudAPI (WhatsApp Oficial):** Canais Meta CloudAPI exigem janela de atendimento de 24h aberta pelo contato para envio de mensagens livres (`WAIT_REPLY`). Mensagens ativas fora da janela exigem envio prévio de modelo/template homologado associado ao canal (`body.templateId`).
+  3. **Pipeline de Áudio Binário na Helena:** A Z-API aceita áudio em string Base64 inline, enquanto a Helena exige upload em 3 etapas (`GET /core/v2/file` -> `PUT urlUpload` -> `POST /core/v2/file` com `tempFileId`), obtendo o `fileId` persistente para disparo em `/chat/v1/message/send`.
+  4. **Filtro de Webhook CRM:** Webhooks da Helena enviam eventos não-mensagem (`SESSION_NEW`, `CONTACT_NEW`) para a mesma rota. O `crm_webhook` deve ignorar graciosamente (`200 OK`) esses eventos antes da validação de payloads de mensagem, prevenindo erros `422` e falsos status `FAILED` no EDW.
+- **Lição:** Gateways oficiais de WhatsApp (CloudAPI) e terceiras (Z-API) possuem contratos de dados e restrições de janela radicalmente distintos. O desacoplamento deve ser feito em camada de serviço (`services/whatsapp.py` e MCP tools) com roteamento explícito parametrizado por tenant.
+
+---
+
+### [2026-11-23] — Reativação de Workers no Easypanel e Correção de RestartPolicy no Docker Swarm
+- **Contexto:** Identificados 4 workers de background desligados no Easypanel (`call_predict_worker`, `call_worker-pre-call`, `prompt_ops_prompt-ops-worker`, `schedule_service_worker`), todos com réplicas `0/1`.
+- **Causa Raiz:** O Docker Swarm por padrão define `RestartPolicy.Condition = "on-failure"`. Durante deploys ou reinicializações no host, os containers receberam sinal SIGTERM. Por ser um framework assíncrono bem estruturado, o `arq worker` interceptou o sinal, drenou as tarefas em andamento e encerrou os processos graciosamente com código de saída 0. Sob a política `on-failure`, o Swarm interpreta o código de retorno 0 como tarefa concluída com sucesso (job batch) e não instancia novo container, mantendo o serviço desligado.
+- **Solução:**
+  1. Todos os 5 workers (`call_predict_worker`, `call_worker-pre-call`, `prompt_ops_prompt-ops-worker`, `schedule_service_worker` e `whatsapp_general_worker`) foram atualizados para a condição de reinício contínua:
+     `docker service update --restart-condition any --force <worker>`
+  2. O Swarm convergiu todos os serviços para réplicas `1/1`.
+  3. Confirmada a execução de processos ativos (`arq worker.WorkerSettings`) em todos os 5 containers.
+- **Lição:** Serviços que operam como daemons ou consumidores de filas em segundo plano (ARQ/Celery/Redis workers) devem sempre ser configurados com `restart-condition: any` no Docker Swarm/Easypanel, evitando que paradas limpas desativem as esteiras assíncronas do EDW.
+
+
+

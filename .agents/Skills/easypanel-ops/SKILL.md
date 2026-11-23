@@ -125,6 +125,15 @@ sed -i 's|"url": "http://<nome_servico>:<porta>/"|"url": "http://tasks.<nome_ser
 - **Causa:** O `server.js` tentava chamar o backend através de rota pública externa que não existia ou estava inacessível.
 - **Solução:** Implementar fallback automático com `tasks.hub_hub-backend:8000` ou `http://hub_hub-backend:8000` via rede interna do Docker.
 
+### Caso 5: Workers Desligados (0/1 réplicas) por Encerramento Gracioso (`on-failure` vs `any`)
+- **Sintoma:** Workers ARQ em segundo plano (`call_predict_worker`, `call_worker-pre-call`, `prompt_ops_prompt-ops-worker`, `schedule_service_worker`) ficam com réplicas `0/1` no Swarm com `DESIRED STATE: Shutdown` e `CURRENT STATE: Complete` (`Exited (0)`).
+- **Causa:** O Docker Swarm por padrão define `RestartPolicy.Condition = "on-failure"`. Quando um worker recebe um sinal como SIGTERM (durante deploys, reboots ou reinícios pelo Easypanel), o framework ARQ finaliza graciosamente as tarefas e encerra com código 0. Com a condição `on-failure`, o Swarm assume que o container cumpriu sua execução com sucesso e encerra o serviço sem religá-lo.
+- **Solução:** Atualizar a política de restart do serviço para `any`:
+  ```bash
+  docker service update --restart-condition any --force <nome_do_worker>
+  ```
+  Dessa forma, o Docker Swarm garante que novos containers do worker sejam sempre instanciados de forma ininterrupta.
+
 ---
 
 ## 🔄 7. Regra para Atualização Desta Skill
