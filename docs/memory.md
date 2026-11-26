@@ -128,5 +128,16 @@ Este arquivo é um **documento vivo** mantido pelo agente para aprendizado cont�
   3. Confirmada a execução de processos ativos (`arq worker.WorkerSettings`) em todos os 5 containers.
 - **Lição:** Serviços que operam como daemons ou consumidores de filas em segundo plano (ARQ/Celery/Redis workers) devem sempre ser configurados com `restart-condition: any` no Docker Swarm/Easypanel, evitando que paradas limpas desativem as esteiras assíncronas do EDW.
 
+---
+
+### [2026-11-26] — Isolamento de Kravi SAC (`client_id: 7`) e Kravi Gestores (`client_id: 8`) em PostgreSQL Próprio + PostgREST
+- **Contexto:** `Kravi Comercial` (`5`), `Kravi SAC` (`7`, incluindo Kravi Ligação) e `Kravi Gestores de Contrato` (`8`) compartilhavam o mesmo projeto Supabase (`ikwtgokgweoilkgkmbiq.supabase.co`), misturando registros e métricas no Hub.
+- **Solução:**
+  1. Provisionada stack própria no Easypanel (`72.60.255.170`) com `kravi_postgres` (`postgres:16-alpine`, bancos isolados `kravi_sac` e `kravi_gestores` com schema EDW completo), `kravi_sac_postgrest`, `kravi_gestores_postgrest` e roteamento Traefik `/etc/easypanel/traefik/config/kravi_db.yml` (`stripPrefix: ["/rest/v1"]` + `letsencrypt`).
+  2. Atualizada a tabela `client_configurations` no Supabase Master para `client_id: 7` (`https://kravi-sac-db.bkpxmb.easypanel.host`) e `client_id: 8` (`https://kravi-gestores-db.bkpxmb.easypanel.host`), mantendo `client_id: 5` intacto e backup dos valores originais em `scratch/kravi_pg_setup.json`.
+  3. Reiniciado `hub_hub-backend`, removidos os caches SQLite antigos (`client_7.db`, `client_8.db`) e reexecutado o ETL, validando métricas 100% isoladas.
+- **Lição:** `PostgREST` + `Traefik stripPrefix (/rest/v1)` permite substituir projetos Supabase de tenants por PostgreSQL próprio sem alterar código nos microserviços (`supabase-py`) nem no `n8n`. Serviços com cache em memória de `client_configurations` (`hub_hub-backend`, `whatsapp_general_worker`) exigem restart para assumir a nova URL imediatamente.
+
+
 
 
