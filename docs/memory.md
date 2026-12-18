@@ -169,6 +169,10 @@ Este arquivo é um **documento vivo** mantido pelo agente para aprendizado cont�
   - Sempre ler `1..N` as docs de `mindflow-services` e `easypanel-ops`, o topo (`imports`) do arquivo editado e 100% do `BaseModel` Pydantic do endpoint destino antes do primeiro commit.
   - Após push na `main`, nunca pedir deploy manual ao usuário nem confiar apenas no timestamp do container: validar via SSH (`docker exec <c> grep ...`) que o código novo está presente **tanto na API quanto no Worker ARQ**.
   - Nunca tratar `202 Accepted` como sucesso E2E: rastrear `execution_db_id` em `workflow_executions` até `SUCCESS` no worker e confirmar o registro final na tabela de negócio (`Retell_calls_Mindflow`), preservando o `Prompt_id` original da chamada no fallback e removendo prints temporários de debug antes de encerrar.
+- **Resolução Definitiva (`[2026-12-18]`):**
+  1. `Sparkozzy/pre_call_processing` (`9fe9590`): adicionado `metadata: Optional[Dict[str, Any]] = None` em `WebhookPayload` (`main.py`) e mescla de `metadata` + `Prompt_id` em `create_retell_call_logic` (`services.py`).
+  2. `Sparkozzy/post-call-processing` (`0d4fbe8`): preservado `Prompt_id` original da chamada no fallback (`webhook_ligacao.py`), adicionado circuit breaker em memória com TTL quando `REDIS_URL` não está definida, removidos prints `[FALLBACK_DEBUG]`/`[FALLBACK_SENT]` e corrigido default de `PRE_CALL_PROCESSING_URL` em `src/config.py` e `src/workflows/retentativa.py`.
+  3. **Validação E2E Real:** Confirmado código novo nos 3 containers (`call_github`, `call_worker-pre-call`, `post-call-processing_api`) via SSH, `workflow_executions` `SUCCESS` (`015e3521-c64c-4ea0-ab57-ce3fa2a122ce` e fallback `cf60b7ff-839f-4692-b7b2-5ad000de27f1`) e chamada Twilio conectada em `Retell_calls_Mindflow` (`call_2a37586eee1c3949c0286cfe674`, `from=+554823980162`, `reason=inactivity`) sem loop.
 
 
 
