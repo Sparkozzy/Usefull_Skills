@@ -1,0 +1,11 @@
+{
+  "plan-audit-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python .agents/hooks/plan_audit_gate.py",
+        "timeout": 15
+      }
+    ]
+  }
+}
