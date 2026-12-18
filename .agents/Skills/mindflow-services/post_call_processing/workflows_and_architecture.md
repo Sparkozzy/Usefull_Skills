@@ -92,7 +92,7 @@ graph TD
   3. `calculate_wait_window`: Aguarda o delay configurado e ajusta o disparo para a janela comercial válida de Brasília (`America/Sao_Paulo`, 09:00–21:00, Seg-Sex).
   4. `build_pre_call_payload`: Monta o payload estruturado para o microsserviço de disparo.
   5. `dispatch_pre_call_service`:
-     - ⚠️ **REGRA DE DISPARO:** O disparo é realizado via requisição POST HTTP para a API interna do microsserviço **`pre_call_processing`** (`PRE_CALL_PROCESSING_URL`). **Nunca chama a API externa da Retell AI diretamente**.
+     - ⚠️ **REGRA E CONTRATO DE DISPARO (`PRE_CALL_PROCESSING_URL`):** Todo disparo/retentativa/fallback para o `pre_call_processing` deve apontar para `https://call-github.bkpxmb.easypanel.host/webhook` (nunca `/trigger`), enviando obrigatoriamente o header `X-API-Key: <WEBHOOK_API_KEY>` e os campos obrigatórios do `WebhookPayload`: `workflow_name="pre_call_processing"`, `execution_id`, `numero` (`+...`), `nome` (fallback `"Lead"`), `email` (fallback `"."`), `client_id`, `agent_id` e `Prompt_id` (preservando o `Prompt_id` original da chamada em caso de fallback de tronco). **Nunca chama a API externa da Retell AI diretamente.**
   6. `finalize_edw_record`: Finaliza o rastreio no EDW (`workflow_executions`). **Nunca escreve linhas na `Retell_calls_Mindflow`** (essa tabela é alimentada exclusivamente pelos webhooks recebidos da Retell AI).
 
 ---

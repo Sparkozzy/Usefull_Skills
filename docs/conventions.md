@@ -105,6 +105,7 @@ Toda execução deve ser registrada no Supabase seguindo o padrão Mestre-Detalh
 
 - **Regra da Primeira Célula**: TODO arquivo de experimentação ou script Python dividido em células interativas (usando `# %%`) **DEVE obrigatoriamente iniciar com `# %%` na linha 1**.
 - Todos os `imports` e configurações de ambiente devem ficar encapsulados e restritos a essa primeira célula. Nunca insira um `import` solto ao longo ou topo do arquivo que não esteja dentro de uma marcação de célula.
+- **Execução no Windows PowerShell 5.1**: Nunca execute scripts multi-linha ou com aspas internas via `python -c "..."` no PowerShell 5.1 (que corrompe o escaping de aspas). Salve sempre o script em `scratch/<nome>.py` (com `# %%` na linha 1) e execute `python "<caminho>/scratch/<nome>.py"`.
 
 ## 🗄️ Conexões Singleton (Banco e Redis)
 
@@ -117,6 +118,9 @@ Toda execução deve ser registrada no Supabase seguindo o padrão Mestre-Detalh
 1. **Conexões Redis (ARQ)**: NUNCA utilize variáveis separadas como `REDIS_HOST` e `REDIS_PORT`. O Easypanel injeta uma única string de conexão chamada `REDIS_URL`. Você DEVE sempre ler o `os.getenv("REDIS_URL")`, tratar caracteres especiais (como `#` substituído por `%23`) e inicializar o ARQ exclusivamente com `RedisSettings.from_dsn(REDIS_URL)`.
 2. **Persistência de Modelos de ML**: Nossos modelos XGBoost são exportados no formato binário `.pkl`. O carregamento em memória (dentro do hook `startup` do ARQ) DEVE ser feito utilizando a biblioteca `joblib` (`joblib.load()`), e nunca via arquivos `.json`.
 3. **Workers Desacoplados**: O Easypanel roda o Worker em um contêiner separado da API. Se o Worker tentar conectar no `localhost`, ele falhará. Ele sempre dependerá da `REDIS_URL` injetada via variável de ambiente para achar o contêiner vizinho.
+4. **Isolamento de Redes entre Projetos Easypanel**: Cada projeto Easypanel possui sua própria rede overlay (`easypanel-<projeto>`). Chamadas HTTP entre microserviços de projetos diferentes (ex.: `post-call-processing` -> `pre_call_processing`) devem usar a URL HTTPS roteada pelo Traefik (`https://call-github.bkpxmb.easypanel.host/webhook`) com header `X-API-Key`, e nunca hostnames Docker internos de outro projeto; tampouco assuma `REDIS_URL` compartilhada entre projetos distintos sem validar `docker exec <container> env` via SSH.
+5. **Logging sem Buffer em Containers Docker**: Defina `ENV PYTHONUNBUFFERED=1` nos `Dockerfile`s e utilize sempre `logging.getLogger(__name__)` (ou `print(..., flush=True)`). É proibido usar `print()` sem `flush=True` em rotas/tasks assíncronas, pois a saída fica retida no buffer de stdout do container e não aparece em `docker logs`.
+6. **Integridade de Contratos Pydantic Cross-Service**: Antes de implementar ou alterar qualquer `httpx.AsyncClient().post(...)` entre microserviços, verifique o schema Pydantic exato da rota destino: todos os campos obrigatórios devem ser preenchidos e qualquer campo novo de controle (ex.: `metadata`) precisa ser declarado explicitamente no `BaseModel` receptor (Pydantic v2 descarta campos extras não declarados por padrão).
 
 ---
 *Este documento é a fonte da verdade para o desenvolvimento do ecossistema MindFlow.*
@@ -162,5 +166,13 @@ mcp = "^1.2.0"
 - **Regra de Prefixamento:** Toda mensagem recebida no formato `AUDIO` (via Z-API ou CRM) e transcrita pelo OpenAI Whisper **DEVE** ter seu texto prefixado antes de entrar no buffer do Redis / ser enviado ao agente LLM.
 - **Formato Obrigatório:** `Audio: {texto_transcrito}` (padrão n8n).
 - **Objetivo:** Garantir que o agente conversacional reconheça que a entrada original veio por voz, permitindo contextualizar a resposta ou decidir gerar áudio via TTS.
+
+## 💰 Rastreabilidade de Custos OpenAI (Padrão EDW)
+
+- **Dupla Camada:** Toda chamada de Chat Completions (`chat.completions.create` / `ChatOpenAI`) nos serviços `whatsapp_general`, `post-call-processing` e `prompt_ops` deve registrar:
+  1. **Localmente:** `client_id`, `service_name`, `llm_model` (modelo efetivo de `response.model`), `prompt_tokens`, `completion_tokens`, `cached_tokens` e `cost_usd` (`NUMERIC(12,8)`) em `workflow_step_executions` (ou `prompt_eval_cases` / `prompt_eval_runs` / `scientific_experiment_runs` no `prompt_ops`).
+  2. **Centralmente:** Envio assíncrono não-bloqueante para `openai_usage_ledger` no Supabase Master.
+- **Regra Anti-Dupla Cobrança de Cache:** `prompt_tokens` já inclui `cached_tokens`. Sempre calcular `uncached_input = max(0, prompt_tokens - cached_tokens)` antes de multiplicar pela tarifa cheia.
+- **Segregação de API Keys:** Cada serviço utiliza um Project dedicado na OpenAI (`mindflow-prod-whatsapp`, `mindflow-prod-postcall`, `mindflow-promptops`, `mindflow-dev-local`).
 
 

@@ -1,6 +1,6 @@
 ---
 name: easypanel-ops
-description: "Guia operacional e de troubleshooting do servidor de produção Easypanel (72.60.255.170). Use para diagnosticar 502 Bad Gateway, inspecionar containers Docker/Swarm, debugar rotas Traefik e resolver problemas de conectividade diretamente via SSH de forma autônoma."
+description: "Guia operacional, verificação de deploy automático e troubleshooting do servidor de produção Easypanel (72.60.255.170). Use SEMPRE que planejar variáveis/redes entre microserviços, monitorar deploys automáticos após push na main (API + Worker), inspecionar logs/env de containers Docker Swarm ou diagnosticar 502 Bad Gateway e rotas Traefik via SSH."
 ---
 
 # Easypanel & Server Ops (Documento Vivo de Produção)
@@ -14,12 +14,12 @@ Este documento é a **referência operacional oficial** para gerenciamento, moni
 
 ## 🚀 1. Regra de Autonomia Imediata (Zero Friction)
 
-Quando o usuário reportar qualquer problema de infraestrutura em produção (*"está dando bad gateway"*, *"o backend caiu"*, *"rebuild falhou"*, *"não atualiza"*):
+Sempre que você fizer push na `main` de qualquer repositório MindFlow, investigar falhas de integração E2E ou quando o usuário reportar problemas em produção (*"está dando bad gateway"*, *"o backend caiu"*, *"rebuild falhou"*, *"não atualiza"*):
 
-1. **NÃO peça logs, prints ou telas ao usuário.**
+1. **NÃO peça logs, prints, telas nem redeploy manual de código ao usuário.** Todos os repositórios oficiais possuem deploy automático configurado no Easypanel a partir de commits na branch `main`.
 2. O agente tem acesso SSH direto configurado no `.env` do workspace.
-3. Conecte-se imediatamente via SSH (`72.60.255.170`) ou execute o script auxiliar [`scripts/check_server_health.py`](file:///home/ryanf/Downloads/mind-all/Usefull_Skills/.agents/Skills/easypanel-ops/scripts/check_server_health.py).
-4. Inspecione o estado real dos containers, logs de erro e tabelas do Traefik de forma independente.
+3. Consulte o panorama em tempo real no **`mindflow_sentinel`** (`GET https://sentinel-sentinel-api.bkpxmb.easypanel.host/api/v1/status` e `/api/v1/alerts` com header `x-api-key: <WEBHOOK_API_KEY>`) e conecte-se imediatamente via SSH (`72.60.255.170`) ou execute o script auxiliar [`scripts/check_server_health.py`](file:///c:/Users/kaila/OneDrive/Mind_all/Usefull_Skills/.agents/Skills/easypanel-ops/scripts/check_server_health.py).
+4. Inspecione o estado real dos containers (`docker ps`, `docker exec <c> env`, `docker logs --since 5m --timestamps`), código empacotado na imagem ativa e tabelas do Traefik de forma independente.
 5. Aplique a correção na fonte (código, Dockerfile, configuração de rede ou Traefik) e teste a resposta pública (`curl -s -i https://...`) antes de responder ao usuário.
 
 ---
@@ -31,6 +31,14 @@ Quando o usuário reportar qualquer problema de infraestrutura em produção (*"
 - **Credenciais:** Configuradas em `.env` (`MINDFLOW / Servidor Produção`)
 - **Porta SSH:** `22`
 - **Painel Web:** `https://72.60.255.170:3000` (ou domínio interno do Easypanel)
+
+### Matriz de Projects OpenAI por Serviço
+| Serviço Easypanel | Project OpenAI | `project_id` | Variável no `.env` Local |
+|---|---|---|---|
+| `whatsapp_general_github` / `whatsapp_general_worker` | `mindflow-prod-whatsapp` | `proj_09hCPZVC2oQVZE6rpbuhlzqF` | `OPENAI_API_KEY_WHATSAPP_GENERAL` |
+| `post-call-processing_api` | `mindflow-prod-postcall` | `proj_xdFsZ8MkUVupN317r86mwnM3` | `OPENAI_API_KEY_POST_CALL` |
+| `prompt_ops_prompt-ops-api` / `prompt_ops_prompt-ops-worker` | `mindflow-promptops` | `proj_Cjru8ourjkndiDk4xQv5QRls` | `OPENAI_API_KEY_PROMPT_OPS` |
+| Desenvolvimento Local (`Usefull_Skills`) | `mindflow-dev-local` | `proj_om9E3GNuM80s1P76NesOl5ne` | `OPENAI_API_KEY_DEV_LOCAL` |
 
 ---
 
@@ -44,7 +52,7 @@ O Easypanel orquestra os serviços utilizando **Docker Swarm**:
    - Conectado à rede overlay `easypanel`.
 2. **Redes Overlay:**
    - `easypanel`: Rede compartilhada entre o Traefik e os serviços para roteamento público.
-   - `easypanel-<projeto>`: Rede interna isolada por projeto (ex: `easypanel-hub` para comunicação entre `hub` e `hub-backend`).
+   - `easypanel-<projeto>`: Rede interna **isolada por projeto** (ex: `easypanel-hub`, `easypanel-call`, `easypanel-post-call-processing`). **Atenção:** Containers em projetos distintos **NÃO** enxergam hostnames internos nem instâncias Redis privados de outro projeto (ex.: `post-call-processing_api` não resolve `http://pre-call-processing:8000` nem `call_redis:6379`; deve usar a URL HTTPS pública/Traefik `https://call-github.bkpxmb.easypanel.host/webhook` e nunca presumir `REDIS_URL` sem checar `docker exec <c> env`).
 3. **Resolução de Nomes no Swarm:**
    - `<serviço>` (ex: `hub_github`): Resolve para o **Virtual IP (VIP)** gerenciado por IPVS.
    - `tasks.<serviço>` (ex: `tasks.hub_github`): Resolve **diretamente para os IPs reais dos containers** ativos (DNS round-robin).
@@ -101,6 +109,20 @@ Se o teste com `tasks.<serviço>` funcionar e o teste com VIP falhar:
 sed -i 's|"url": "http://<nome_servico>:<porta>/"|"url": "http://tasks.<nome_servico>:<porta>/"|g' /etc/easypanel/traefik/config/main.yaml
 ```
 
+### Passo 5: Protocolo Pós-Push de Verificação de Deploy Automático (API + Worker)
+Após qualquer push na `main`:
+1. **Acompanhe a rotação do container** comparando o sufixo/ID em `docker ps` e `docker inspect --format 'Created={{.Created}}' <container>`.
+2. **Confirme o código dentro do container em todos os serviços do repositório (API e Worker ARQ):**
+   ```bash
+   docker exec <container_api> grep -n "<trecho_novo>" /app/<arquivo>.py
+   docker exec <container_worker> grep -n "<trecho_novo>" /app/<arquivo>.py
+   ```
+   *(Se o usuário alterar variáveis `.env` no Easypanel quase ao mesmo tempo que um push no GitHub, o Easypanel pode recriar o container imediatamente com a imagem `:latest` **antiga** antes do término do build do commit, ou atualizar a API sem atualizar um serviço Worker separado.)*
+3. **Extraia logs sempre com janela temporal e timestamps** nos dois lados da integração:
+   ```bash
+   docker logs --since 3m --timestamps <container> 2>&1
+   ```
+
 ---
 
 ## 📚 6. Catálogo de Erros e Soluções Conhecidas (Histórico Vivo)
@@ -133,6 +155,16 @@ sed -i 's|"url": "http://<nome_servico>:<porta>/"|"url": "http://tasks.<nome_ser
   docker service update --restart-condition any --force <nome_do_worker>
   ```
   Dessa forma, o Docker Swarm garante que novos containers do worker sejam sempre instanciados de forma ininterrupta.
+
+### Caso 6: Container Recriado com Imagem `:latest` Antiga Durante Edição Concorrente de `.env` (ou Worker Defasado da API)
+- **Sintoma:** `docker ps` mostra container recém-criado (`Created` há poucos segundos), mas a feature recém-pushada na `main` não executa.
+- **Causa:** Salvar variáveis `.env` no Easypanel dispara `docker service update` imediato usando a imagem local `:latest` atual, antes de o webhook de build do GitHub terminar de compilar o novo commit; além disso, serviços com múltiplos containers do mesmo repo (ex.: `call_github` e `call_worker-pre-call`) precisam ambos rodar a imagem nova.
+- **Solução:** Sempre validar com `docker exec <container> grep -n "<assinatura_do_commit>" /app/<arquivo>.py` tanto na API quanto no Worker antes de iniciar testes E2E.
+
+### Caso 7: Logs `print()` Invisíveis em `docker logs` por Buffering de `stdout` (`PYTHONUNBUFFERED` Vazio)
+- **Sintoma:** A rota FastAPI retorna `200 OK`, mas `print("[DEBUG] ...")` inserido no handler assíncrono não aparece em `docker logs`.
+- **Causa:** Containers Python sem TTY e sem `PYTHONUNBUFFERED=1` ativo retêm `sys.stdout` em buffer de bloco (4–8 KB).
+- **Solução:** Usar `logger.info/warning/error` do Python/Uvicorn ou passar `flush=True` em `print(..., flush=True)`, além de definir `ENV PYTHONUNBUFFERED=1` no `Dockerfile`.
 
 ---
 

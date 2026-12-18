@@ -138,6 +138,38 @@ Este arquivo é um **documento vivo** mantido pelo agente para aprendizado cont�
   3. Reiniciado `hub_hub-backend`, removidos os caches SQLite antigos (`client_7.db`, `client_8.db`) e reexecutado o ETL, validando métricas 100% isoladas.
 - **Lição:** `PostgREST` + `Traefik stripPrefix (/rest/v1)` permite substituir projetos Supabase de tenants por PostgreSQL próprio sem alterar código nos microserviços (`supabase-py`) nem no `n8n`. Serviços com cache em memória de `client_configurations` (`hub_hub-backend`, `whatsapp_general_worker`) exigem restart para assumir a nova URL imediatamente.
 
+---
+
+### [2026-12-17] — Padrão Obrigatório de Formato para Relatórios de Clientes (Sempre PDF)
+- **Contexto:** Criação do relatório executivo do cliente Versa (`client_id: 9`).
+- **Diretriz do Usuário:** Relatórios para clientes devem ser gerados **sempre em PDF**.
+- **Lição / Regra:** Ao gerar qualquer relatório executivo ou analítico para clientes, entregar obrigatoriamente em formato **PDF** (ex.: HTML estilizado convertido via `msedge.exe --headless --print-to-pdf` para `Usefull_Skills/clientes/<Cliente>/`).
+
+---
+
+### [2026-12-17] — Rastreamento Granular de Custos OpenAI (Dupla Camada + Segregação de Projects)
+- **Contexto:** Todos os serviços compartilhavam uma única API key (`Default project`) sem registro de tokens, `cached_tokens` ou `cost_usd` por chamada LLM.
+- **Solução:**
+  1. Criadas tabelas `openai_model_pricing`, `openai_usage_ledger`, view `v_openai_cost_daily` e RPC `get_openai_cost_report` no Supabase Master, além das colunas de custo em `workflow_step_executions` (nos 8 bancos tenants) e em `prompt_eval_cases` / `prompt_eval_runs` / `scientific_experiment_runs` (`prompt_ops`).
+  2. Instrumentados `whatsapp_general`, `post-call-processing` e `Prompt_ops` com cálculo `Decimal` descontando `cached_tokens` de `prompt_tokens`.
+  3. Criados 4 Projects dedicados na OpenAI (`mindflow-prod-whatsapp`, `mindflow-prod-postcall`, `mindflow-promptops`, `mindflow-dev-local`) e atualizados `.env` local + containers Swarm no Easypanel.
+  4. Expostos `/api/costs/openai/{summary,daily,reconciliation}` no `hub_backend`.
+- **Lição:** `prompt_tokens` na OpenAI já inclui `cached_tokens`; subtrair `cached_tokens` evita superestimativa (~29-53% de cache hit em `gpt-4o`/`gpt-4.1`). Agregações analíticas devem rodar em RPC SQL no Postgres para evitar o teto de 1.000 linhas do PostgREST.
+
+---
+
+### [2026-12-18] — Auditoria Forense do Fallback de Tronco SIP (Versa: SONAVOIP -> Twilio) e Armadilhas de Deploy/Contrato E2E
+- **Contexto:** Diagnóstico da queda de atendimentos da Versa (`client_id: 9`, tronco `SONAVOIP +41996852463` retornando 100% `not_connected` / `user_declined` com `0.0s` desde 14/12, enquanto `Twilio +554823980162` conectava normalmente) e implementação de fallback de `from_number` entre `post-call-processing` e `pre_call_processing`.
+- **Erros Identificados na Auditoria:**
+  1. **Cascata de falhas por edição sem leitura integral de contratos (`NameError: os`, `404 /trigger`, `401 sem X-API-Key`, `422 sem workflow_name/execution_id` e `422 sem nome/email`):** `webhook_ligacao.py` foi editado sem ler seus `imports` (`1..25`) nem o schema `WebhookPayload` em `pre_call_processing/main.py` (que também descartava `metadata.is_fallback` por não possuir o campo `metadata`).
+  2. **Falso deploy por restart concorrente de `.env` no Easypanel:** Ao atualizar variáveis `.env` em `call_github` e `call_worker-pre-call` segundos após o push de `b641b35`, o Easypanel recriou os containers com a imagem `:latest` antiga (antes do fim do rebuild do GitHub), mantendo `/app/services.py` desatualizado sem que o agente conferisse o arquivo dentro do container via SSH.
+  3. **Isolamento de rede/Redis e buffering de stdout:** `post-call-processing_api` roda em projeto separado no Easypanel (sem `REDIS_URL` e sem acesso ao DNS interno `http://pre-call-processing:8000`), e `print()` sem `flush=True` não aparecia em `docker logs`.
+  4. **Falso positivo de encerramento em `202 Accepted`:** O endpoint `POST /webhook` do `pre_call_processing` retornou `202` (`execution_db_id: 685b3e38-e737-4e09-b212-b4351f17c9dc`), mas o job falhou no worker `call_worker-pre-call` (`Erro Retell AI 404`) porque o fallback trocou o `Prompt_id="24"` original pelo `client_config.prompt_id` (`41`, prompt da Versa com encoding corrompido).
+- **Lição:**
+  - Sempre ler `1..N` as docs de `mindflow-services` e `easypanel-ops`, o topo (`imports`) do arquivo editado e 100% do `BaseModel` Pydantic do endpoint destino antes do primeiro commit.
+  - Após push na `main`, nunca pedir deploy manual ao usuário nem confiar apenas no timestamp do container: validar via SSH (`docker exec <c> grep ...`) que o código novo está presente **tanto na API quanto no Worker ARQ**.
+  - Nunca tratar `202 Accepted` como sucesso E2E: rastrear `execution_db_id` em `workflow_executions` até `SUCCESS` no worker e confirmar o registro final na tabela de negócio (`Retell_calls_Mindflow`), preservando o `Prompt_id` original da chamada no fallback e removendo prints temporários de debug antes de encerrar.
+
 
 
 
